@@ -2,7 +2,9 @@
 
 [🇪🇸 Español](README.md) · [🇬🇧 English](README.en.md) · **🇧🇷 Português (Brasil)**
 
-Aplicativo para Windows que explora cartões SD e imagens de disco `dd`/`img` com particionamento Linux, como os usados em consoles portáteis retrô e Raspberry Pi. A leitura é segura por padrão. A gravação em ext4 é experimental e só está disponível para imagens de disco.
+Aplicativo para Windows que explora cartões SD e discos com particionamento Linux, como os usados em consoles portáteis retrô e Raspberry Pi.
+
+Use o seletor **Idioma** ao lado dos temas para alternar entre espanhol, inglês e português do Brasil. O RS Reader salva sua escolha localmente.
 
 ## Comece aqui: guia rápido
 
@@ -10,15 +12,14 @@ Aplicativo para Windows que explora cartões SD e imagens de disco `dd`/`img` co
 2. Clique em **Atualizar discos**, escolha a unidade USB pelo nome ou capacidade e clique em **Abrir disco**.
 3. Em **Partições**, selecione **EEROMS (FAT32)** e abra a pasta do sistema, por exemplo `gba` ou `psp`.
 4. Adicione jogos com **Adicionar arquivos…**, arrastando-os ou colando com `Ctrl+V`. Confirme a gravação; arquivos existentes não são substituídos.
-5. Para extrair, selecione os arquivos e clique em **Extrair seleção**. Para excluir um arquivo, clique com o botão direito e confirme.
+5. Para extrair, selecione os arquivos e clique em **Extrair seleção**. Para excluir um arquivo, clique com o botão direito e confirme. A extração FAT rejeita nomes inválidos no Windows e impede a substituição de arquivos existentes.
 
-**Para imagens .img ou .dd:** clique em **Abrir imagem** e escolha uma partição. Faça uma cópia antes de modificá-la. A gravação ext4 é experimental e o instalador atual não inclui a ponte nativa.
 
 **Ao terminar**, ejete o cartão SD pelo Windows. Em cartões físicos, o app só copia ou exclui arquivos individuais da EEROMS; não grava setores brutos nem apaga pastas.
 
 ## Contato e ideias
 
-[Relatar um erro ou sugerir uma ideia](https://github.com/Jsonlm/rsreader/issues/new). Não anexe senhas nem imagens de disco com dados pessoais.
+[Relatar um erro ou sugerir uma ideia](https://github.com/Jsonlm/rsreader/issues/new). Não anexe senhas nem arquivos com dados pessoais.
 
 
 
@@ -38,7 +39,7 @@ Você também pode escanear este código QR para abrir a página de doações do
 
 Consulte [PROJECT_AUDIT.md](PROJECT_AUDIT.md) para ver a análise técnica e o roteiro de melhorias (atualmente em espanhol).
 
-O aplicativo detecta partições e permite navegar e extrair arquivos. Também pode copiar arquivos para a partição física FAT32 `EEROMS` por meio do volume montado pelo Windows, sempre com confirmação explícita. Com a ponte nativa compilada, pode adicionar arquivos a imagens ext2/3/4 compatíveis. Ele não grava setores brutos em discos físicos.
+O aplicativo detecta partições e permite navegar e extrair arquivos. Também pode copiar arquivos para a partição física FAT32 `EEROMS` por meio do volume montado pelo Windows, sempre com confirmação explícita. Ele não grava setores brutos em discos físicos.
 
 ## Como executar
 
@@ -62,7 +63,6 @@ python -m unittest discover -s tests -v
 
 ## Recursos
 
-- Abrir imagens de disco `.img`, `.dd`, `.raw`, `.iso` e `.bin`.
 - Listar discos físicos do Windows (`PhysicalDriveN`) usando WMI/CIM e abri-los como `\\.\PhysicalDriveN` (**execute o aplicativo como administrador**).
 - Detectar a conexão e a remoção de discos USB e atualizar a lista automaticamente. **Atualizar discos** continua disponível como opção manual. O aplicativo não abre nenhuma unidade automaticamente.
 - Ler tabelas de partição **MBR** (incluindo partições estendidas / EBR) e **GPT**.
@@ -70,27 +70,22 @@ python -m unittest discover -s tests -v
 - Navegar e **extrair arquivos** de:
   - **ext2/3/4** (usando a biblioteca `ext2py`)
   - **FAT** (como a partição de inicialização típica do Raspberry Pi)
-- Adicionar arquivos do Windows a uma **partição ext2/3/4 dentro de uma imagem de disco**. O aplicativo solicita confirmação explícita, bloqueia recursos ext incompatíveis e não substitui arquivos existentes.
 - Copiar arquivos para a partição **EEROMS FAT32** de um cartão SD físico usando o driver de volumes do Windows. Se a partição não tiver uma letra de unidade, o aplicativo oferece uma letra disponível após confirmação. A cópia também exige confirmação e não substitui arquivos existentes. Na pasta de destino, você pode arrastar arquivos do Explorador de Arquivos, copiá-los e pressionar `Ctrl+V`, ou clicar em **Adicionar arquivos…**. O menu do botão direito permite excluir arquivos individuais de EEROMS após confirmação.
-- Usar as imagens de exemplo em `samples/sample_mbr.img` e `samples/sample_gpt.img`, ou clicar em **Criar amostras**.
 
 ## Limitações
 
 - Não formata, redimensiona, repara nem clona discos.
 - Não grava setores brutos diretamente em cartões SD ou discos físicos. Em mídias físicas, só copia ou exclui arquivos individuais na partição `EEROMS` FAT32 montada pelo Windows; não exclui pastas.
-- A gravação em ext4 é experimental. Faça uma cópia do arquivo `.img`/`.dd` antes; o mecanismo rejeita sistemas de arquivos sujos e recursos ext que não suporta.
 - Não navega em NTFS, exFAT, XFS, Btrfs, LVM ou swap; apenas os detecta.
 - Atribuir uma letra de unidade a `EEROMS` altera o ponto de montagem do Windows e só é feito após sua confirmação no aplicativo.
 - LVM criptografado, RAID, BitLocker e recursos ext não suportados pelo mecanismo de gravação estão fora do escopo.
-- A navegação em modo somente leitura não modifica nem reproduz o journal; o importador só aceita partições ext limpas.
+- A navegação em modo somente leitura não modifica nem reproduz o journal.
 
 ## Uso típico: Raspberry Pi
 
-1. Remova o cartão microSD ou abra uma imagem `.img` do Raspberry Pi OS.
+1. Conecte ao Windows o cartão microSD do Raspberry Pi OS.
 2. Você verá uma partição FAT (`boot`, com arquivos como `config.txt` e `kernel*.img`) e uma partição ext4 (a raiz do Linux).
 3. Abra a partição desejada e extraia os arquivos para uma pasta do Windows.
-
-Para adicionar jogos a uma imagem compatível, selecione a partição ext, navegue até a pasta de ROMs e clique em **Adicionar arquivos…**. Compile a ponte seguindo o guia [native/README.md](native/README.md). Depois de gravar, confira a imagem no Linux antes de usá-la.
 
 ## Licença
 

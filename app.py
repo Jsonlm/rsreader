@@ -28,6 +28,8 @@ if sys.stderr is None:
 import customtkinter as ctk
 from tkinterdnd2 import COPY, DND_FILES, REFUSE_DROP, TkinterDnD
 
+from localization import LANGUAGES, translate
+
 from diskreader.browse import VolumeSession
 from diskreader.device_notifications import WindowsDiskChangeListener
 from diskreader.disks import assign_fat_partition_letter, list_physical_disks, mounted_fat_partition_root
@@ -92,7 +94,13 @@ class App(ctk.CTk, TkinterDnD.DnDWrapper):
         self.title(APP_TITLE)
         self.geometry("1360x820")
         self.minsize(1020, 640)
-        self._theme_name = self._load_theme_name()
+        settings = self._load_settings()
+        self._theme_name = settings.get("theme", "Oscuro")
+        self._language = settings.get("language", "es")
+        self._text_widgets = []
+        self._headings = []
+        self._disk_placeholder = "(sin discos)"
+        self._displayed_count = None
         self._theme_labels = []
         self._theme_buttons = []
         self._theme_surfaces = []
@@ -143,34 +151,89 @@ class App(ctk.CTk, TkinterDnD.DnDWrapper):
         except tk.TclError:
             pass
 
-    def _load_theme_name(self) -> str:
-        base = Path(os.getenv("APPDATA", Path.home() / "AppData" / "Roaming"))
+    @staticmethod
+    def _settings_base() -> Path:
+        return Path(os.getenv("APPDATA", Path.home() / "AppData" / "Roaming"))
+
+    def _load_settings(self) -> dict[str, str]:
+        settings = {}
         for app_folder in ("RSReader", "ExtLinuxReader"):
             try:
-                data = json.loads((base / app_folder / "settings.json").read_text(encoding="utf-8"))
-                name = str(data.get("theme", ""))
-                if name in THEME_PALETTES:
-                    return name
-            except (OSError, ValueError, AttributeError):
-                pass
-        return "Oscuro"
+                path = self._settings_base() / app_folder / "settings.json"
+                data = json.loads(path.read_text(encoding="utf-8"))
+                if data.get("theme") in THEME_PALETTES:
+                    settings.setdefault("theme", data["theme"])
+                if data.get("language") in LANGUAGES:
+                    settings.setdefault("language", data["language"])
+            except (OSError, ValueError, AttributeError, TypeError):
+                continue
+        return settings
 
-    def _save_theme_name(self) -> None:
-        base = Path(os.getenv("APPDATA", Path.home() / "AppData" / "Roaming")) / "RSReader"
+    def _save_settings(self) -> None:
+        path = self._settings_base() / "RSReader" / "settings.json"
         try:
-            base.mkdir(parents=True, exist_ok=True)
-            (base / "settings.json").write_text(json.dumps({"theme": self._theme_name}, indent=2), encoding="utf-8")
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(
+                json.dumps({"theme": self._theme_name, "language": self._language}, indent=2),
+                encoding="utf-8",
+            )
         except OSError:
             pass
+
+    def _tr(self, message: str, *values: object) -> str:
+        return translate(self._language, message, *values)
+
+    def _register_text(self, widget, text: str) -> None:
+        self._text_widgets.append((widget, text))
+        widget.configure(text=self._tr(text))
+
+    def _theme_labels_by_name(self) -> dict[str, str]:
+        return {self._tr(name): name for name in ("Claro", "Oscuro", "Sepia")}
+
+    def _update_theme_switch(self) -> None:
+        labels = self._theme_labels_by_name()
+        self.theme_switch.configure(values=list(labels))
+        self.theme_switch.set(self._tr(self._theme_name))
+
+    def _set_language(self, label: str) -> None:
+        language = next((code for code, name in LANGUAGES.items() if name == label), self._language)
+        if language == self._language:
+            return
+        old_placeholder = self._tr(self._disk_placeholder)
+        self._language = language
+        for widget, text in self._text_widgets:
+            widget.configure(text=self._tr(text))
+        for tree, key, text in self._headings:
+            tree.heading(key, text=self._tr(text))
+        self._update_theme_switch()
+        self.safety_badge.configure(text=f"  ●  {self._tr(SAFE_MODE)}  ")
+        labels = [disk.label() for disk in self._disks]
+        placeholder = self._tr(self._disk_placeholder)
+        self.disk_menu.configure(values=[placeholder, *labels])
+        if self.disk_menu.get() == old_placeholder:
+            self.disk_menu.set(placeholder)
+        if self.session is not None:
+            self._update_medium_labels()
+            if self.session.active is not None:
+                self._show_partition_details(self.session.active)
+            else:
+                self._show_partition_notes()
+        self._update_directory_label()
+        self.set_status(self._tr("Idioma actualizado."))
+        self._save_settings()
 
     def _themed_label(self, parent, role: str, **kwargs):
         widget = ctk.CTkLabel(parent, **kwargs)
         self._theme_labels.append((widget, role))
+        if "text" in kwargs:
+            self._register_text(widget, kwargs["text"])
         return widget
 
     def _themed_button(self, parent, role: str, **kwargs):
         widget = ctk.CTkButton(parent, **kwargs)
         self._theme_buttons.append((widget, role))
+        if "text" in kwargs:
+            self._register_text(widget, kwargs["text"])
         return widget
 
     def _themed_scrollbar(self, parent, command):
@@ -188,7 +251,7 @@ class App(ctk.CTk, TkinterDnD.DnDWrapper):
             return
         self._theme_name = name
         self._apply_theme()
-        self._save_theme_name()
+        self._save_settings()
 
     def _apply_theme(self) -> None:
         p = THEME_PALETTES[self._theme_name]
@@ -225,11 +288,12 @@ class App(ctk.CTk, TkinterDnD.DnDWrapper):
             unselected_color=p["switch_unselected"], unselected_hover_color=p["switch_hover"],
             text_color="#ffffff",
         )
-        self.disk_menu.configure(
-            fg_color=p["input"], button_color=p["accent"], button_hover_color=p["accent_hover"],
-            text_color=p["text"], dropdown_fg_color=p["surface"], dropdown_hover_color=p["card_alt"],
-            dropdown_text_color=p["text"],
-        )
+        for menu in (self.disk_menu, self.language_menu):
+            menu.configure(
+                fg_color=p["input"], button_color=p["accent"], button_hover_color=p["accent_hover"],
+                text_color=p["text"], dropdown_fg_color=p["surface"], dropdown_hover_color=p["card_alt"],
+                dropdown_text_color=p["text"],
+            )
         self._tree_style.configure("Treeview", background=p["tree"], foreground=p["tree_text"], fieldbackground=p["tree"], rowheight=31)
         self._tree_style.configure("Treeview.Heading", background=p["tree_head"], foreground=p["tree_head_text"])
         self._tree_style.map("Treeview", background=[("selected", p["selected"])], foreground=[("selected", p["selected_text"])])
@@ -255,14 +319,25 @@ class App(ctk.CTk, TkinterDnD.DnDWrapper):
         self._themed_label(brand, "muted", text="Explora y organiza archivos de medios Linux desde Windows", font=ctk.CTkFont(size=13)).pack(anchor="w", pady=(3, 0))
         top_controls = ctk.CTkFrame(top, fg_color="transparent")
         top_controls.pack(side="right", anchor="e")
+        settings_row = ctk.CTkFrame(top_controls, fg_color="transparent")
+        settings_row.pack(anchor="e")
+        self._themed_label(settings_row, "muted", text="Idioma", font=ctk.CTkFont(size=12)).pack(side="left", padx=(0, 8))
+        self.language_menu = ctk.CTkOptionMenu(
+            settings_row, values=list(LANGUAGES.values()), command=self._set_language,
+            width=164, height=34, corner_radius=11, dynamic_resizing=False,
+            font=ctk.CTkFont(size=12, weight="bold"), dropdown_font=ctk.CTkFont(size=13),
+        )
+        self.language_menu.set(LANGUAGES[self._language])
+        self.language_menu.pack(side="left", padx=(0, 14))
         self.theme_switch = ctk.CTkSegmentedButton(
-            top_controls, values=["Claro", "Oscuro", "Sepia"], command=self.set_theme,
+            settings_row, values=list(self._theme_labels_by_name()),
+            command=lambda label: self.set_theme(self._theme_labels_by_name()[label]),
             width=270, height=38, corner_radius=11,
             font=ctk.CTkFont(size=12, weight="bold"),
         )
-        self.theme_switch.pack(anchor="e")
-        self.theme_switch.set(self._theme_name)
-        self.safety_badge = self._themed_label(top_controls, "badge", text=f"  ●  {SAFE_MODE}  ", corner_radius=14, font=ctk.CTkFont(size=11, weight="bold"))
+        self.theme_switch.pack(side="left")
+        self._update_theme_switch()
+        self.safety_badge = self._themed_label(top_controls, "badge", text=f"  ●  {self._tr(SAFE_MODE)}  ", corner_radius=14, font=ctk.CTkFont(size=11, weight="bold"))
         self.safety_badge.pack(anchor="e", pady=(7, 0))
 
         app_bg = THEME_PALETTES[self._theme_name]["app"]
@@ -271,7 +346,7 @@ class App(ctk.CTk, TkinterDnD.DnDWrapper):
         self._theme_surfaces.append((bar, "surface"))
         self._themed_button(bar, "primary", text="Abrir imagen…", command=self.open_image, width=145, height=38, font=ctk.CTkFont(weight="bold")).pack(side="left", padx=(12, 8), pady=10)
         self._themed_button(bar, "outline", text="Actualizar discos", command=self.refresh_disks, width=140, height=38, fg_color="transparent", border_width=1).pack(side="left", padx=4, pady=10)
-        self.disk_menu = ctk.CTkOptionMenu(bar, values=["(sin discos)"], width=360, height=38, command=lambda _: None)
+        self.disk_menu = ctk.CTkOptionMenu(bar, values=[self._tr(self._disk_placeholder)], width=360, height=38, command=lambda _: None)
         self.disk_menu.pack(side="left", padx=8, pady=10, fill="x", expand=True)
         self._themed_button(bar, "outline", text="Abrir disco…", command=self.open_selected_disk, width=140, height=38, fg_color="transparent", border_width=1).pack(side="left", padx=4, pady=10)
         self._themed_button(bar, "outline", text="Crear muestras", command=self.create_samples, width=130, height=38, fg_color="transparent", border_width=1).pack(side="left", padx=(4, 12), pady=10)
@@ -308,7 +383,8 @@ class App(ctk.CTk, TkinterDnD.DnDWrapper):
             ("offset", "Offset", 84),
         ]
         for key, title, w in headings:
-            self.part_tree.heading(key, text=title)
+            self._headings.append((self.part_tree, key, title))
+            self.part_tree.heading(key, text=self._tr(title))
             self.part_tree.column(key, width=w, stretch=(key in ("label", "type")), anchor="w")
         self.part_tree.pack(side="left", fill="both", expand=True)
         part_scroll = self._themed_scrollbar(part_wrap, self.part_tree.yview)
@@ -337,7 +413,8 @@ class App(ctk.CTk, TkinterDnD.DnDWrapper):
         file_wrap.pack(fill="both", expand=True, padx=10, pady=(0, 10))
         self.file_tree = ttk.Treeview(file_wrap, columns=("name", "size", "kind", "extra"), show="headings", height=16, selectmode="extended")
         for key, title, w in (("name", "Nombre", 260), ("size", "Tamaño", 90), ("kind", "Tipo", 80), ("extra", "Info", 180)):
-            self.file_tree.heading(key, text=title)
+            self._headings.append((self.file_tree, key, title))
+            self.file_tree.heading(key, text=self._tr(title))
             self.file_tree.column(key, width=w, stretch=True)
         self.file_tree.pack(side="left", fill="both", expand=True)
         file_scroll = self._themed_scrollbar(file_wrap, self.file_tree.yview)
@@ -439,10 +516,10 @@ class App(ctk.CTk, TkinterDnD.DnDWrapper):
         dialog.protocol("WM_DELETE_WINDOW", lambda: finish(False))
 
         if confirm:
-            ctk.CTkButton(buttons, text="Cancelar", command=lambda: finish(False), fg_color=palette["surface"], hover_color=palette["card_alt"], border_width=1, border_color=palette["border"], text_color=palette["text"], width=112).grid(row=0, column=0, sticky="e", padx=(0, 8))
-            ctk.CTkButton(buttons, text=confirm_text, command=lambda: finish(True), fg_color=accent, hover_color=accent, text_color="#ffffff", width=132).grid(row=0, column=1, sticky="w", padx=(8, 0))
+            ctk.CTkButton(buttons, text=self._tr('Cancelar'), command=lambda: finish(False), fg_color=palette["surface"], hover_color=palette["card_alt"], border_width=1, border_color=palette["border"], text_color=palette["text"], width=112).grid(row=0, column=0, sticky="e", padx=(0, 8))
+            ctk.CTkButton(buttons, text=self._tr(confirm_text), command=lambda: finish(True), fg_color=accent, hover_color=accent, text_color="#ffffff", width=132).grid(row=0, column=1, sticky="w", padx=(8, 0))
         else:
-            ctk.CTkButton(buttons, text="Entendido", command=lambda: finish(True), fg_color=accent, hover_color=accent, text_color="#ffffff", width=120).grid(row=0, column=1, sticky="e")
+            ctk.CTkButton(buttons, text=self._tr('Entendido'), command=lambda: finish(True), fg_color=accent, hover_color=accent, text_color="#ffffff", width=120).grid(row=0, column=1, sticky="e")
 
         self.update_idletasks()
         width = 560
@@ -504,7 +581,7 @@ class App(ctk.CTk, TkinterDnD.DnDWrapper):
             )
         except Exception:
             self._device_listener = None
-            self.set_status("Detección USB automática no disponible; usa Actualizar discos.")
+            self.set_status(self._tr('Detección USB automática no disponible; usa Actualizar discos.'))
 
     def _queue_disk_device_refresh(self, event: str) -> None:
         self._pending_device_event = event
@@ -534,7 +611,7 @@ class App(ctk.CTk, TkinterDnD.DnDWrapper):
                 self._pending_auto_refresh_kind = event
             return
         self._disk_scan_running = True
-        self._show_busy("Buscando unidades USB…")
+        self._show_busy(self._tr('Buscando unidades USB…'))
 
         def work():
             disks = []
@@ -558,48 +635,48 @@ class App(ctk.CTk, TkinterDnD.DnDWrapper):
             self._pending_auto_refresh_kind = None
             self.after(1000, lambda: self.refresh_disks(automatic=True, event=pending_event))
         if err:
-            self.set_status(f"No se pudieron listar las unidades USB: {err}")
-            self.disk_menu.configure(values=["(error al buscar USB)"])
-            self.disk_menu.set("(error al buscar USB)")
+            self.set_status(self._tr('No se pudieron listar las unidades USB: {0}', err))
+            self._set_disk_placeholder("(error al buscar USB)")
             return
         if not self._disks:
-            placeholder = "(ninguna unidad USB detectada)"
-            self.disk_menu.configure(values=[placeholder])
-            self.disk_menu.set(placeholder)
+            self._set_disk_placeholder("(ninguna unidad USB detectada)")
             if automatic and event == "connected" and self._automatic_retry_count == 0:
                 self._automatic_retry_count = 1
-                self.set_status("USB conectada; esperando a que Windows la termine de reconocer…")
+                self.set_status(self._tr('USB conectada; esperando a que Windows la termine de reconocer…'))
                 self.after(1400, lambda: self.refresh_disks(automatic=True, event=event))
             elif automatic and event == "removed":
-                self.set_status("USB desconectada. La lista de unidades se actualizó.")
+                self.set_status(self._tr('USB desconectada. La lista de unidades se actualizó.'))
             elif automatic:
-                self.set_status("Hubo un cambio en los dispositivos USB, pero no se detectaron discos nuevos.")
+                self.set_status(self._tr('Hubo un cambio en los dispositivos USB, pero no se detectaron discos nuevos.'))
             else:
-                self.set_status("No se detectaron unidades USB. El disco interno queda oculto por seguridad.")
+                self.set_status(self._tr('No se detectaron unidades USB. El disco interno queda oculto por seguridad.'))
             return
         labels = [d.label() for d in self._disks]
-        placeholder = "(selecciona una unidad USB)"
-        self.disk_menu.configure(values=[placeholder, *labels])
+        self._set_disk_placeholder("(selecciona una unidad USB)", labels)
         if automatic and selected_before in labels:
             self.disk_menu.set(selected_before)
-        else:
-            self.disk_menu.set(placeholder)
         if automatic and event == "connected":
             self._automatic_retry_count = 0
-            self.set_status(f"USB detectada. Lista actualizada con {len(self._disks)} unidad(es); selecciona una para abrirla.")
+            self.set_status(self._tr('USB detectada. Lista actualizada con {0} unidad(es); selecciona una para abrirla.', len(self._disks)))
         elif automatic and event == "removed":
-            self.set_status(f"USB desconectada. Lista actualizada: {len(self._disks)} unidad(es) disponible(s).")
+            self.set_status(self._tr('USB desconectada. Lista actualizada: {0} unidad(es) disponible(s).', len(self._disks)))
         elif automatic:
-            self.set_status(f"Lista de unidades USB actualizada: {len(self._disks)} unidad(es).")
+            self.set_status(self._tr('Lista de unidades USB actualizada: {0} unidad(es).', len(self._disks)))
         else:
-            self.set_status(f"{len(self._disks)} unidad(es) USB detectada(s). Selecciona una para abrirla.")
+            self.set_status(self._tr('{0} unidad(es) USB detectada(s). Selecciona una para abrirla.', len(self._disks)))
+
+    def _set_disk_placeholder(self, message: str, labels=()) -> None:
+        self._disk_placeholder = message
+        placeholder = self._tr(message)
+        self.disk_menu.configure(values=[placeholder, *labels])
+        self.disk_menu.set(placeholder)
 
     def open_image(self) -> None:
         path = filedialog.askopenfilename(
-            title="Abrir imagen de disco (solo lectura)",
+            title=self._tr('Abrir imagen de disco (solo lectura)'),
             filetypes=[
-                ("Imágenes de disco", "*.img *.dd *.raw *.iso *.bin"),
-                ("Todos", "*.*"),
+                (self._tr('Imágenes de disco'), "*.img *.dd *.raw *.iso *.bin"),
+                (self._tr('Todos'), "*.*"),
             ],
         )
         if path:
@@ -609,13 +686,11 @@ class App(ctk.CTk, TkinterDnD.DnDWrapper):
         label = self.disk_menu.get()
         disk = next((d for d in self._disks if d.label() == label), None)
         if disk is None:
-            self.showinfo(APP_TITLE, "No hay disco seleccionado.")
+            self.showinfo(APP_TITLE, self._tr('No hay disco seleccionado.'))
             return
         if not self.askokcancel(
             APP_TITLE,
-            f"Se abrirá {disk.path} en SOLO LECTURA.\n\n"
-            "Windows pedirÃ¡ permiso de administrador para acceder al disco.\n"
-            "Abrirlo no modifica datos. La copia a EEROMS se confirma por separado.",
+            self._tr('Se abrirá {0} en SOLO LECTURA.\n\nWindows pedirá permiso de administrador para acceder al disco.\nAbrirlo no modifica datos. La copia a EEROMS se confirma por separado.', disk.path),
         ):
             return
         if os.name == "nt" and not ctypes.windll.shell32.IsUserAnAdmin():
@@ -628,7 +703,7 @@ class App(ctk.CTk, TkinterDnD.DnDWrapper):
                 str(Path(__file__).resolve().parent), 1,
             )
             if result <= 32:
-                self.showerror(APP_TITLE, "No se pudo solicitar el permiso de administrador.")
+                self.showerror(APP_TITLE, self._tr('No se pudo solicitar el permiso de administrador.'))
                 return
             self.destroy()
             return
@@ -636,10 +711,10 @@ class App(ctk.CTk, TkinterDnD.DnDWrapper):
 
     def _open_path(self, path: str, sector_size: int) -> None:
         if self._writing:
-            self.showinfo(APP_TITLE, "Espera a que termine la escritura actual antes de abrir otro medio.")
+            self.showinfo(APP_TITLE, self._tr('Espera a que termine la escritura actual antes de abrir otro medio.'))
             return
-        self.set_status(f"Abriendo {path}…")
-        self._show_busy("Abriendo el disco y leyendo sus particiones…")
+        self.set_status(self._tr('Abriendo {0}…', path))
+        self._show_busy(self._tr('Abriendo el disco y leyendo sus particiones…'))
 
         def work() -> None:
             err = None
@@ -656,8 +731,8 @@ class App(ctk.CTk, TkinterDnD.DnDWrapper):
         if not keep_busy:
             self._hide_busy()
         if err or sess is None:
-            self.showerror(APP_TITLE, f"No se pudo abrir:\n{err}")
-            self.set_status("Error al abrir.")
+            self.showerror(APP_TITLE, self._tr('No se pudo abrir:\n{0}', err))
+            self.set_status(self._tr('Error al abrir.'))
             return
         if self.session:
             self.session.close()
@@ -665,7 +740,9 @@ class App(ctk.CTk, TkinterDnD.DnDWrapper):
         self.session = sess
         if self.import_button:
             self.import_button.configure(state="disabled")
-        self.path_label.configure(text=f"{path}   ·   Tabla {sess.table.scheme.upper()}   ·   {SAFE_MODE}")
+        self._displayed_count = None
+        self._update_medium_labels()
+        self._update_directory_label()
         for row in self.part_tree.get_children():
             self.part_tree.delete(row)
         for p in sess.table.partitions:
@@ -684,14 +761,25 @@ class App(ctk.CTk, TkinterDnD.DnDWrapper):
                     f"{p.offset:#x}",
                 ),
             )
-        notes = "\n".join(sess.table.notes) or "Sin notas de tabla."
-        if sess.table.disk_guid:
-            notes = f"Disk GUID: {sess.table.disk_guid}\n" + notes
+        self._show_partition_notes()
+        self.file_tree_clear()
+        self.set_status(self._tr('{0} partición(es) detectadas · selecciona ext o FAT para explorar archivos', len(sess.table.partitions)))
+        self.after_idle(self._center_window)
+
+    def _update_medium_labels(self) -> None:
+        self.path_label.configure(
+            text=self._tr(
+                "{0}   ·   Tabla {1}   ·   {2}",
+                self.session.path, self.session.table.scheme.upper(), self._tr(SAFE_MODE),
+            )
+        )
+
+    def _show_partition_notes(self) -> None:
+        notes = "\n".join(self.session.table.notes) or self._tr('Sin notas de tabla.')
+        if self.session.table.disk_guid:
+            notes = self._tr('Disk GUID: {0}\n', self.session.table.disk_guid) + notes
         self.detail.delete("1.0", "end")
         self.detail.insert("1.0", notes)
-        self.file_tree_clear()
-        self.set_status(f"{len(sess.table.partitions)} partición(es) detectadas · selecciona ext o FAT para explorar archivos")
-        self.after_idle(self._center_window)
 
     def _part_from_iid(self, iid: str):
         if not self.session:
@@ -701,6 +789,26 @@ class App(ctk.CTk, TkinterDnD.DnDWrapper):
                 return p
         return None
 
+    def _show_partition_details(self, part) -> None:
+        info = [
+            self._tr('Partición {0}  {1}', part.number, part.scheme),
+            self._tr('Offset {0} ({1})  tamaño {2} ({3})', part.offset, format(part.offset, '#x'), part.size, _fmt_size(part.size)),
+            self._tr('Tipo {0}  {1}', part.type_name, part.type_id),
+            self._tr('Sistema de archivos: {0}', part.filesystem or '?'),
+        ]
+        if part.fs_label:
+            info.append(self._tr('Etiqueta: {0}', part.fs_label))
+        if part.fs_detail:
+            info.append(part.fs_detail)
+        if part.gpt_guid:
+            info.append(self._tr('GUID partición: {0}', part.gpt_guid))
+        if part.extra:
+            info.append(part.extra)
+        if part.bootable:
+            info.append(self._tr('Arrancable (bit activo MBR)'))
+        self.detail.delete("1.0", "end")
+        self.detail.insert("1.0", "\n".join(info))
+
     def on_part_select(self, _evt=None) -> None:
         sel = self.part_tree.selection()
         if not sel or not self.session or self._partition_loading or self._writing:
@@ -709,28 +817,11 @@ class App(ctk.CTk, TkinterDnD.DnDWrapper):
         part = self._part_from_iid(sel[0])
         if part is None:
             return
-        info = [
-            f"Partición {part.number}  {part.scheme}",
-            f"Offset {part.offset} ({part.offset:#x})  tamaño {part.size} ({_fmt_size(part.size)})",
-            f"Tipo {part.type_name}  {part.type_id}",
-            f"Sistema de archivos: {part.filesystem or '?'}",
-        ]
-        if part.fs_label:
-            info.append(f"Etiqueta: {part.fs_label}")
-        if part.fs_detail:
-            info.append(part.fs_detail)
-        if part.gpt_guid:
-            info.append(f"GUID partición: {part.gpt_guid}")
-        if part.extra:
-            info.append(part.extra)
-        if part.bootable:
-            info.append("Arrancable (bit activo MBR)")
-        self.detail.delete("1.0", "end")
-        self.detail.insert("1.0", "\n".join(info))
+        self._show_partition_details(part)
         keep_dir = session.active is part
         target_path = self.cwd if keep_dir else "/"
         self._partition_loading = True
-        self._show_busy(f"Leyendo la partición {part.number}…")
+        self._show_busy(self._tr('Leyendo la partición {0}…', part.number))
 
         def work():
             kind = ""
@@ -758,16 +849,16 @@ class App(ctk.CTk, TkinterDnD.DnDWrapper):
         self._fat_mount_root = mount_root
         if err:
             self.file_tree_clear()
-            self.showerror(APP_TITLE, f"No se pudo leer la partición:\n\n{err}")
-            self.set_status("Error al leer la partición.")
+            self.showerror(APP_TITLE, self._tr('No se pudo leer la partición:\n\n{0}', err))
+            self.set_status(self._tr('Error al leer la partición.'))
             return
         if session.can_browse():
             self._display_items(path, items)
-            self.set_status(f"Explorando {kind} · partición {part.number} · doble clic en una carpeta para entrar")
+            self.set_status(self._tr('Explorando {0} · partición {1} · doble clic en una carpeta para entrar', kind, part.number))
         else:
             self.file_tree_clear()
-            self.cwd_label.configure(text="Directorio: (no navegable)")
-            self.set_status(f"Detectado {part.filesystem or 'desconocido'}: no se puede recorrer esta partición.")
+            self.cwd_label.configure(text=self._tr('Directorio: (no navegable)'))
+            self.set_status(self._tr('Detectado {0}: no se puede recorrer esta partición.', part.filesystem or self._tr('desconocido')))
 
         needs_mount = (
             is_physical_path(session.path)
@@ -778,20 +869,18 @@ class App(ctk.CTk, TkinterDnD.DnDWrapper):
         )
         if needs_mount:
             accepted = self._message_dialog(
-                "Windows no ha asignado una letra a EEROMS.\n\n"
-                "¿Quieres asignarle una letra libre para habilitar copiar y eliminar archivos? "
-                "Esto monta la partición con Windows; no la formatea ni cambia sus datos.",
+                self._tr('Windows no ha asignado una letra a EEROMS.\n\n¿Quieres asignarle una letra libre para habilitar copiar y eliminar archivos? Esto monta la partición con Windows; no la formatea ni cambia sus datos.'),
                 kind="warning", confirm=True, confirm_text="Asignar letra",
             )
             if accepted:
                 self._assign_eeroms_letter(session.path, part.number)
             else:
-                self.set_status("EEROMS sigue en solo lectura. Confirma el montaje para habilitar cambios.")
+                self.set_status(self._tr('EEROMS sigue en solo lectura. Confirma el montaje para habilitar cambios.'))
         self._update_file_actions()
 
     def _assign_eeroms_letter(self, media_path: str, partition_number: int) -> None:
         self._partition_loading = True
-        self._show_busy("Asignando una letra libre a EEROMS…")
+        self._show_busy(self._tr('Asignando una letra libre a EEROMS…'))
 
         def work():
             root = None
@@ -800,7 +889,7 @@ class App(ctk.CTk, TkinterDnD.DnDWrapper):
                 disk_number = int(media_path.rsplit("PhysicalDrive", 1)[1])
                 root = assign_fat_partition_letter(disk_number, partition_number)
                 if not root:
-                    raise RuntimeError("Windows no devolvió una letra de unidad válida.")
+                    raise RuntimeError(self._tr('Windows no devolvió una letra de unidad válida.'))
             except Exception as exc:
                 err = str(exc)
             self.after(0, lambda: self._finish_eeroms_mount(root, err))
@@ -811,8 +900,8 @@ class App(ctk.CTk, TkinterDnD.DnDWrapper):
         self._partition_loading = False
         self._hide_busy()
         if err:
-            self.showerror(APP_TITLE, f"No se pudo montar EEROMS:\n\n{err}")
-            self.set_status("No se pudo montar EEROMS. Revisa permisos y Administrador de discos.")
+            self.showerror(APP_TITLE, self._tr('No se pudo montar EEROMS:\n\n{0}', err))
+            self.set_status(self._tr('No se pudo montar EEROMS. Revisa permisos y Administrador de discos.'))
         else:
             self._fat_mount_root = root
             self.set_status(self._eeroms_ready_status(root))
@@ -826,8 +915,8 @@ class App(ctk.CTk, TkinterDnD.DnDWrapper):
 
     def _eeroms_ready_status(self, root: str | None) -> str:
         if self._drag_drop_available:
-            return f"EEROMS lista en {root}: arrastra archivos o usa Ctrl+V; clic derecho elimina."
-        return f"EEROMS lista en {root}: usa Agregar archivos… o Ctrl+V; clic derecho elimina. Windows bloquea el arrastre en modo administrador."
+            return self._tr('EEROMS lista en {0}: arrastra archivos o usa Ctrl+V; clic derecho elimina.', root)
+        return self._tr('EEROMS lista en {0}: usa Agregar archivos… o Ctrl+V; clic derecho elimina. Windows bloquea el arrastre en modo administrador.', root)
 
     def file_tree_clear(self) -> None:
         for row in self.file_tree.get_children():
@@ -843,9 +932,19 @@ class App(ctk.CTk, TkinterDnD.DnDWrapper):
             return
         self._display_items(path, items)
 
+    def _update_directory_label(self) -> None:
+        if self.session is not None and self.session.active is not None and not self.session.can_browse():
+            text = self._tr("Directorio: (no navegable)")
+        elif self._displayed_count is not None:
+            text = self._tr("Directorio:  {0}   ·   {1} elemento(s)", self.cwd, self._displayed_count)
+        else:
+            text = self._tr("Directorio: /")
+        self.cwd_label.configure(text=text)
+
     def _display_items(self, path: str, items) -> None:
         self.cwd = path or "/"
-        self.cwd_label.configure(text=f"Directorio:  {self.cwd}   ·   {len(items)} elemento(s)")
+        self._displayed_count = len(items)
+        self._update_directory_label()
         self.file_tree_clear()
         for it in items:
             self.file_tree.insert(
@@ -859,7 +958,7 @@ class App(ctk.CTk, TkinterDnD.DnDWrapper):
         try:
             sources = list(self.tk.splitlist(event.data))
         except Exception as exc:
-            self.showerror(APP_TITLE, f"No se pudieron leer los archivos arrastrados:\n{exc}")
+            self.showerror(APP_TITLE, self._tr('No se pudieron leer los archivos arrastrados:\n{0}', exc))
             return REFUSE_DROP
         if not sources:
             return REFUSE_DROP
@@ -883,11 +982,11 @@ class App(ctk.CTk, TkinterDnD.DnDWrapper):
         shell32.DragQueryFileW.argtypes = [ctypes.c_void_p, ctypes.c_uint, ctypes.c_wchar_p, ctypes.c_uint]
         shell32.DragQueryFileW.restype = ctypes.c_uint
         if not user32.OpenClipboard(self.winfo_id()):
-            self.showwarning(APP_TITLE, "El portapapeles esta ocupado. Intenta pegar de nuevo.")
+            self.showwarning(APP_TITLE, self._tr('El portapapeles esta ocupado. Intenta pegar de nuevo.'))
             return "break"
         try:
             if not user32.IsClipboardFormatAvailable(15):  # CF_HDROP: archivos copiados en Explorer
-                self.showinfo(APP_TITLE, "Copia primero uno o varios archivos en el Explorador de Windows y luego usa Ctrl+V aqui.")
+                self.showinfo(APP_TITLE, self._tr('Copia primero uno o varios archivos en el Explorador de Windows y luego usa Ctrl+V aqui.'))
                 return "break"
             hdrop = user32.GetClipboardData(15)
             count = shell32.DragQueryFileW(hdrop, 0xFFFFFFFF, None, 0)
@@ -911,8 +1010,8 @@ class App(ctk.CTk, TkinterDnD.DnDWrapper):
         selected_count = len(self.file_tree.selection())
         if self._context_menu is None:
             self._context_menu = tk.Menu(self, tearoff=False, bg="#252c38", fg="#e7ebf1", activebackground="#2457a7", activeforeground="#ffffff")
-            self._context_menu.add_command(label="Eliminar archivo(s)…", command=self.delete_selected_file)
-        self._context_menu.entryconfigure(0, label=f"Eliminar {selected_count} archivo(s)…")
+            self._context_menu.add_command(label=self._tr('Eliminar archivo(s)…'), command=self.delete_selected_file)
+        self._context_menu.entryconfigure(0, label=self._tr('Eliminar {0} archivo(s)…', selected_count))
         enabled = selected_count > 0 and self._can_delete_selected() and not self._writing
         self._context_menu.entryconfigure(0, state="normal" if enabled else "disabled")
         self._context_menu.tk_popup(event.x_root, event.y_root)
@@ -926,20 +1025,20 @@ class App(ctk.CTk, TkinterDnD.DnDWrapper):
         entries = {entry.path: entry for entry in self.session.listdir(self.cwd)}
         selected = [entries[path] for path in sel if path in entries]
         if len(selected) != len(sel):
-            self.showerror(APP_TITLE, "Uno o varios elementos seleccionados ya no aparecen en esta carpeta.")
+            self.showerror(APP_TITLE, self._tr('Uno o varios elementos seleccionados ya no aparecen en esta carpeta.'))
             return
         folders = [item.name for item in selected if item.is_dir]
         if folders:
             shown = "\n".join(folders[:8])
             if len(folders) > 8:
-                shown += f"\n… y {len(folders) - 8} más"
-            self.showinfo(APP_TITLE, f"Por seguridad, desde este menú solo se eliminan archivos. Quita las carpetas de la selección:\n\n{shown}")
+                shown += self._tr('\n… y {0} más', len(folders) - 8)
+            self.showinfo(APP_TITLE, self._tr('Por seguridad, desde este menú solo se eliminan archivos. Quita las carpetas de la selección:\n\n{0}', shown))
             return
         names = [item.name for item in selected]
         shown = "\n".join(names[:10])
         if len(names) > 10:
-            shown += f"\n… y {len(names) - 10} más"
-        prompt = f"¿Eliminar {len(names)} archivo(s) de EEROMS?\n\n{shown}\n\nEsta acción no se puede deshacer."
+            shown += self._tr('\n… y {0} más', len(names) - 10)
+        prompt = self._tr('¿Eliminar {0} archivo(s) de EEROMS?\n\n{1}\n\nEsta acción no se puede deshacer.', len(names), shown)
         if not self.askyesno(APP_TITLE, prompt, icon="warning"):
             return
         root = self._fat_mount_root
@@ -949,13 +1048,13 @@ class App(ctk.CTk, TkinterDnD.DnDWrapper):
             for item in selected:
                 relative = posixpath.normpath(item.path).lstrip("/")
                 if not relative or relative == ".." or relative.startswith("../"):
-                    raise ValueError(f"La ruta no es válida: {item.name}")
+                    raise ValueError(self._tr('La ruta no es válida: {0}', item.name))
                 target = os.path.abspath(os.path.join(root_abs, *relative.split("/")))
                 if os.path.commonpath([root_abs, target]).casefold() != root_abs.casefold():
-                    raise ValueError(f"La ruta sale de EEROMS: {item.name}")
+                    raise ValueError(self._tr('La ruta sale de EEROMS: {0}', item.name))
                 targets.append((item.name, target))
         except (OSError, ValueError) as exc:
-            self.showerror(APP_TITLE, f"No se puede eliminar el archivo:\n{exc}")
+            self.showerror(APP_TITLE, self._tr('No se puede eliminar el archivo:\n{0}', exc))
             return
         media_path = self.session.path
         sector_size = self.session.media.sector_size
@@ -965,8 +1064,8 @@ class App(ctk.CTk, TkinterDnD.DnDWrapper):
         self.session = None
         self._writing = True
         self.import_button.configure(state="disabled")
-        self.set_status(f"Eliminando {len(targets)} archivo(s) de EEROMS…")
-        self._show_busy(f"Eliminando {len(targets)} archivo(s)…")
+        self.set_status(self._tr('Eliminando {0} archivo(s) de EEROMS…', len(targets)))
+        self._show_busy(self._tr('Eliminando {0} archivo(s)…', len(targets)))
 
         def work():
             deleted = 0
@@ -982,7 +1081,7 @@ class App(ctk.CTk, TkinterDnD.DnDWrapper):
         threading.Thread(target=work, daemon=True).start()
 
     def _finish_delete(self, media_path: str, sector_size: int, part_number: int, cwd: str, deleted: int, total: int, errors: list[str]):
-        self._show_busy("Actualizando la lista de archivos…")
+        self._show_busy(self._tr('Actualizando la lista de archivos…'))
         try:
             sess = VolumeSession(media_path, sector_size=sector_size)
             self._opened(media_path, sess, None, keep_busy=True)
@@ -997,7 +1096,7 @@ class App(ctk.CTk, TkinterDnD.DnDWrapper):
                 self.browse(cwd)
                 self.part_tree.selection_set(str(id(part)))
         except Exception as reopen_error:
-            errors.append(f"No se pudo reabrir el disco: {reopen_error}")
+            errors.append(self._tr('No se pudo reabrir el disco: {0}', reopen_error))
         finally:
             self._writing = False
             self._hide_busy()
@@ -1005,11 +1104,11 @@ class App(ctk.CTk, TkinterDnD.DnDWrapper):
         if errors:
             shown_errors = "\n".join(errors[:8])
             if len(errors) > 8:
-                shown_errors += f"\n… y {len(errors) - 8} error(es) más"
-            self.showerror(APP_TITLE, f"Se eliminaron {deleted} de {total} archivo(s).\n\n{shown_errors}")
-            self.set_status(f"Eliminación parcial: {deleted}/{total} archivo(s).")
+                shown_errors += self._tr('\n… y {0} error(es) más', len(errors) - 8)
+            self.showerror(APP_TITLE, self._tr('Se eliminaron {0} de {1} archivo(s).\n\n{2}', deleted, total, shown_errors))
+            self.set_status(self._tr('Eliminación parcial: {0}/{1} archivo(s).', deleted, total))
         else:
-            self.set_status(f"Eliminados {deleted} archivo(s) de EEROMS.")
+            self.set_status(self._tr('Eliminados {0} archivo(s) de EEROMS.', deleted))
 
     def go_up(self) -> None:
         if self.cwd in ("/", ""):
@@ -1028,12 +1127,12 @@ class App(ctk.CTk, TkinterDnD.DnDWrapper):
             self.browse(it.path)
 
     def _ask_dest(self) -> str:
-        return filedialog.askdirectory(title="Carpeta de destino (se escribe aquí, no en el disco origen)")
+        return filedialog.askdirectory(title=self._tr('Carpeta de destino (se escribe aquí, no en el disco origen)'))
 
     def extract_selected(self) -> None:
         sel = self.file_tree.selection()
         if not sel:
-            self.showinfo(APP_TITLE, "Selecciona un archivo o carpeta en el listado.")
+            self.showinfo(APP_TITLE, self._tr('Selecciona un archivo o carpeta en el listado.'))
             return
         dest = self._ask_dest()
         if dest:
@@ -1078,7 +1177,7 @@ class App(ctk.CTk, TkinterDnD.DnDWrapper):
         if conflicts:
             names = "\n".join(conflicts[:8])
             if len(conflicts) > 8:
-                names += f"\n… y {len(conflicts) - 8} más"
+                names += self._tr('\n… y {0} más', len(conflicts) - 8)
             self.showwarning(APP_TITLE, f"Ya existen estos nombres en la carpeta de destino:\n\n{names}\n\nNo se reemplazan archivos para proteger la copia actual.")
             return
 
@@ -1124,7 +1223,7 @@ class App(ctk.CTk, TkinterDnD.DnDWrapper):
         if self._writing:
             return
         if not self.session or not self.session.active:
-            self.showinfo(APP_TITLE, "Abre un medio y selecciona una particion compatible.")
+            self.showinfo(APP_TITLE, self._tr('Abre un medio y selecciona una particion compatible.'))
             return
 
         part = self.session.active
@@ -1134,12 +1233,12 @@ class App(ctk.CTk, TkinterDnD.DnDWrapper):
 
         if physical:
             if self.session._fs_kind != "fat" or part.filesystem.upper() != "FAT32" or part.fs_label.upper() != "EEROMS":
-                self.showwarning(APP_TITLE, "La copia a una tarjeta fisica esta limitada a la particion FAT32 etiquetada EEROMS.")
+                self.showwarning(APP_TITLE, self._tr('La copia a una tarjeta fisica esta limitada a la particion FAT32 etiquetada EEROMS.'))
                 return
             if not mounted_root:
                 self.showwarning(
                     APP_TITLE,
-                    "Windows no monto esta particion FAT32. Vuelve a seleccionar EEROMS y acepta asignarle una letra libre.",
+                    self._tr('Windows no monto esta particion FAT32. Vuelve a seleccionar EEROMS y acepta asignarle una letra libre.'),
                 )
                 return
             try:
@@ -1147,49 +1246,49 @@ class App(ctk.CTk, TkinterDnD.DnDWrapper):
                 if relative == ".":
                     relative = ""
                 if relative == ".." or relative.startswith("../"):
-                    raise ValueError("La ruta de destino sale de la particion.")
+                    raise ValueError(self._tr('La ruta de destino sale de la particion.'))
                 root_abs = os.path.abspath(mounted_root)
                 target_directory = os.path.abspath(os.path.join(root_abs, *relative.split("/"))) if relative else root_abs
                 if os.path.commonpath([root_abs, target_directory]).casefold() != root_abs.casefold():
-                    raise ValueError("La ruta de destino sale de la particion.")
+                    raise ValueError(self._tr('La ruta de destino sale de la particion.'))
                 if not os.path.isdir(target_directory):
-                    raise OSError("La carpeta actual no esta disponible en la unidad FAT32 montada.")
+                    raise OSError(self._tr('La carpeta actual no esta disponible en la unidad FAT32 montada.'))
             except (OSError, ValueError) as exc:
-                self.showerror(APP_TITLE, f"No se puede usar la carpeta de destino:\n{exc}")
+                self.showerror(APP_TITLE, self._tr('No se puede usar la carpeta de destino:\n{0}', exc))
                 return
         else:
             if not self._writer:
-                self.showerror(APP_TITLE, "No esta compilado el puente nativo. Consulta native/README.md.")
+                self.showerror(APP_TITLE, self._tr('No esta compilado el puente nativo. Consulta native/README.md.'))
                 return
             if self.session._fs_kind != "ext":
-                self.showinfo(APP_TITLE, "En imagenes solo se admite escritura ext2/3/4 por ahora.")
+                self.showinfo(APP_TITLE, self._tr('En imagenes solo se admite escritura ext2/3/4 por ahora.'))
                 return
             reason = ext4_write_block_reason(self.session.media, part.offset)
             if reason:
-                self.showwarning(APP_TITLE, f"Esta particion queda protegida contra escritura:\n\n{reason}")
+                self.showwarning(APP_TITLE, self._tr('Esta particion queda protegida contra escritura:\n\n{0}', reason))
                 return
 
         if sources is None:
-            sources = filedialog.askopenfilenames(title="Selecciona los juegos o archivos que quieres copiar")
+            sources = filedialog.askopenfilenames(title=self._tr('Selecciona los juegos o archivos que quieres copiar'))
         sources = tuple(sources)
         if not sources:
             return
         invalid = [src for src in sources if not os.path.isfile(src)]
         if invalid:
-            self.showwarning(APP_TITLE, "Arrastra o pega archivos, no carpetas.\n\n" + "\n".join(invalid[:5]))
+            self.showwarning(APP_TITLE, self._tr('Arrastra o pega archivos, no carpetas.\n\n') + "\n".join(invalid[:5]))
             return
         existing = {item.name.casefold() for item in self.session.listdir(self.cwd)}
         targets = [Path(src).name for src in sources]
         duplicate_names = len({name.casefold() for name in targets}) != len(targets)
         conflicts = [name for name in targets if name.casefold() in existing]
         if duplicate_names:
-            self.showwarning(APP_TITLE, "La seleccion tiene nombres repetidos. No se copiara ningun archivo.")
+            self.showwarning(APP_TITLE, self._tr('La seleccion tiene nombres repetidos. No se copiara ningun archivo.'))
             return
         if conflicts:
             names = "\n".join(conflicts[:8])
             if len(conflicts) > 8:
-                names += f"\n... y {len(conflicts) - 8} mas"
-            self.showwarning(APP_TITLE, f"Ya existen estos nombres en la carpeta:\n\n{names}\n\nNo se reemplazan archivos.")
+                names += self._tr('\n... y {0} mas', len(conflicts) - 8)
+            self.showwarning(APP_TITLE, self._tr('Ya existen estos nombres en la carpeta:\n\n{0}\n\nNo se reemplazan archivos.', names))
             return
 
         sizes = [os.path.getsize(src) for src in sources]
@@ -1197,30 +1296,26 @@ class App(ctk.CTk, TkinterDnD.DnDWrapper):
         if physical:
             too_large = [Path(src).name for src, size in zip(sources, sizes) if size > 0xFFFFFFFF]
             if too_large:
-                self.showwarning(APP_TITLE, "FAT32 no admite archivos individuales de mas de 4 GiB:\n\n" + "\n".join(too_large[:8]))
+                self.showwarning(APP_TITLE, self._tr('FAT32 no admite archivos individuales de mas de 4 GiB:\n\n') + "\n".join(too_large[:8]))
                 return
             try:
                 free = shutil.disk_usage(mounted_root).free
             except OSError:
                 free = None
             if free is not None and total_size > free:
-                self.showwarning(APP_TITLE, f"No hay espacio suficiente en EEROMS.\n\nNecesario: {_fmt_size(total_size)}\nDisponible: {_fmt_size(free)}")
+                self.showwarning(APP_TITLE, self._tr('No hay espacio suficiente en EEROMS.\n\nNecesario: {0}\nDisponible: {1}', _fmt_size(total_size), _fmt_size(free)))
                 return
             target_summary = (
-                f"USB: {self.session.path}\nParticion: {part.number} - {part.fs_label or part.name} (FAT32)\n"
-                f"Destino: {self.cwd}\nUnidad montada: {mounted_root}"
+                self._tr('USB: {0}\nParticion: {1} - {2} (FAT32)\nDestino: {3}\nUnidad montada: {4}', self.session.path, part.number, part.fs_label or part.name, self.cwd, mounted_root)
             )
-            intro = "Se copiaran los archivos mediante el controlador FAT32 de Windows."
+            intro = self._tr('Se copiaran los archivos mediante el controlador FAT32 de Windows.')
         else:
             target_summary = (
-                f"Imagen: {self.session.path}\nParticion: {part.number} - {part.fs_label or part.name} ({part.filesystem})\n"
-                f"Destino: {self.cwd}"
+                self._tr('Imagen: {0}\nParticion: {1} - {2} ({3})\nDestino: {4}', self.session.path, part.number, part.fs_label or part.name, part.filesystem, self.cwd)
             )
-            intro = "Se escribiran datos en una imagen de disco Linux. Trabaja sobre una copia."
+            intro = self._tr('Se escribiran datos en una imagen de disco Linux. Trabaja sobre una copia.')
         summary = (
-            f"{intro}\n\n{target_summary}\n"
-            f"Archivos: {len(sources)} - tamano total: {_fmt_size(total_size)}\n\n"
-            "No se reemplazaran archivos existentes. Confirmas la copia?"
+            self._tr('{0}\n\n{1}\nArchivos: {2} - tamano total: {3}\n\nNo se reemplazaran archivos existentes. Confirmas la copia?', intro, target_summary, len(sources), _fmt_size(total_size))
         )
         if not self.askyesno(APP_TITLE, summary, icon="warning"):
             return
@@ -1234,8 +1329,8 @@ class App(ctk.CTk, TkinterDnD.DnDWrapper):
         self.session = None
         self._writing = True
         self.import_button.configure(state="disabled")
-        self.set_status(f"Copiando {len(sources)} archivo(s) a {part.fs_label or part.filesystem}...")
-        self._show_busy(f"Copiando {len(sources)} archivo(s)…")
+        self.set_status(self._tr('Copiando {0} archivo(s) a {1}...', len(sources), part.fs_label or part.filesystem))
+        self._show_busy(self._tr('Copiando {0} archivo(s)…', len(sources)))
 
         def work() -> None:
             copied = 0
@@ -1272,7 +1367,7 @@ class App(ctk.CTk, TkinterDnD.DnDWrapper):
         threading.Thread(target=work, daemon=True).start()
 
     def _finish_import_any(self, media_path: str, sector_size: int, part_number: int, cwd: str, copied: int, total: int, err: str | None, physical: bool) -> None:
-        self._show_busy("Actualizando la lista de archivos…")
+        self._show_busy(self._tr('Actualizando la lista de archivos…'))
         try:
             sess = VolumeSession(media_path, sector_size=sector_size)
             self._opened(media_path, sess, None, keep_busy=True)
@@ -1289,17 +1384,17 @@ class App(ctk.CTk, TkinterDnD.DnDWrapper):
                 self.part_tree.selection_set(str(id(part)))
         except Exception as reopen_error:
             if not err:
-                err = f"Se copiaron {copied}/{total} archivos, pero no se pudo reabrir el medio: {reopen_error}"
+                err = self._tr('Se copiaron {0}/{1} archivos, pero no se pudo reabrir el medio: {2}', copied, total, reopen_error)
         finally:
             self._writing = False
             self._hide_busy()
         self.import_button.configure(state="normal" if self._can_import_selected() else "disabled")
         if err:
-            self.showerror(APP_TITLE, f"Copiados {copied} de {total} archivos.\n\n{err}")
-            self.set_status(f"Copia parcial: {copied}/{total} archivo(s)")
+            self.showerror(APP_TITLE, self._tr('Copiados {0} de {1} archivos.\n\n{2}', copied, total, err))
+            self.set_status(self._tr('Copia parcial: {0}/{1} archivo(s)', copied, total))
             return
-        self.set_status(f"Copiados {copied} archivo(s) a {cwd} en particion {part_number}")
-        self.showinfo(APP_TITLE, f"Listo: {copied} archivo(s) copiados en {cwd}.")
+        self.set_status(self._tr('Copiados {0} archivo(s) a {1} en particion {2}', copied, cwd, part_number))
+        self.showinfo(APP_TITLE, self._tr('Listo: {0} archivo(s) copiados en {1}.', copied, cwd))
 
     def _finish_import(self, image_path: str, sector_size: int, part_number: int, cwd: str, copied: int, total: int, err: str | None) -> None:
         self._show_busy("Actualizando la imagen y su contenido…")
@@ -1335,14 +1430,16 @@ class App(ctk.CTk, TkinterDnD.DnDWrapper):
     def _extract(self, src: str, dest: str) -> None:
         if not self.session:
             return
-        self.set_status(f"Extrayendo {src} → {dest}…")
-        self._show_busy(f"Extrayendo {src}…")
+        self.set_status(self._tr('Extrayendo {0} → {1}…', src, dest))
+        self._show_busy(self._tr('Extrayendo {0}…', src))
 
         def work() -> None:
             err = None
             n = 0
             try:
                 n = self.session.extract(src, dest)
+            except FileExistsError as exc:
+                err = self._tr("El destino ya existe: {0}", exc.filename or dest)
             except Exception as exc:
                 err = str(exc)
             self.after(0, lambda: self._extracted(n, dest, err))
@@ -1352,25 +1449,25 @@ class App(ctk.CTk, TkinterDnD.DnDWrapper):
     def _extracted(self, n: int, dest: str, err: str | None) -> None:
         self._hide_busy()
         if err:
-            self.showerror(APP_TITLE, err)
-            self.set_status("Error al extraer.")
+            self.showerror(APP_TITLE, self._tr(err))
+            self.set_status(self._tr('Error al extraer.'))
             return
-        self.set_status(f"Extraídos {n} elemento(s) en {dest}")
-        self.showinfo(APP_TITLE, f"Listo: {n} elemento(s) copiados a\n{dest}")
+        self.set_status(self._tr('Extraídos {0} elemento(s) en {1}', n, dest))
+        self.showinfo(APP_TITLE, self._tr('Listo: {0} elemento(s) copiados a\n{1}', n, dest))
 
     def create_samples(self) -> None:
-        folder = filedialog.askdirectory(title="Dónde guardar imágenes de prueba")
+        folder = filedialog.askdirectory(title=self._tr('Dónde guardar imágenes de prueba'))
         if not folder:
             return
         mbr, gpt = write_samples(__import__("pathlib").Path(folder))
-        self.set_status(f"Creadas {mbr.name} y {gpt.name}")
-        if self.askyesno(APP_TITLE, f"Muestras creadas:\n{mbr}\n{gpt}\n\n¿Abrir la MBR?"):
+        self.set_status(self._tr('Creadas {0} y {1}', mbr.name, gpt.name))
+        if self.askyesno(APP_TITLE, self._tr('Muestras creadas:\n{0}\n{1}\n\n¿Abrir la MBR?', mbr, gpt)):
             self._open_path(str(mbr), 512)
 
     def on_close(self) -> None:
         if self._writing or self._busy_window is not None:
             if self._busy_label:
-                self._busy_label.configure(text="Espera a que termine la operación antes de cerrar…")
+                self._busy_label.configure(text=self._tr('Espera a que termine la operación antes de cerrar…'))
             return
         if self._device_refresh_after_id is not None:
             try:

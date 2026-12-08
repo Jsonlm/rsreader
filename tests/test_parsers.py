@@ -8,8 +8,9 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from diskreader.browse import VolumeSession
+from diskreader.fat import _validate_extract_name
 from diskreader.fsdetect import detect_at
-from diskreader.io import ReadOnlyMedia
+from diskreader.io import MediaError, ReadOnlyMedia
 from diskreader.partitions import parse_partition_table
 from diskreader.sample import make_gpt_image, make_mbr_image, write_samples
 
@@ -60,6 +61,25 @@ class MbrTests(unittest.TestCase):
                 self.assertEqual(out.read_bytes(), b"hola desde FAT\n")
         finally:
             sess.close()
+
+    def test_fat_extract_does_not_overwrite_existing_file(self) -> None:
+        sess = VolumeSession(self.path)
+        try:
+            sess.open_partition(sess.table.partitions[0])
+            with tempfile.TemporaryDirectory() as dest:
+                existing = Path(dest) / "HELLO.TXT"
+                existing.write_bytes(b"original")
+                with self.assertRaises(FileExistsError):
+                    sess.extract("/", dest)
+                self.assertEqual(existing.read_bytes(), b"original")
+        finally:
+            sess.close()
+
+    def test_fat_extraction_validates_windows_names(self) -> None:
+        _validate_extract_name("Guía de juego.txt")
+        for name in ("CON.txt", "LPT1", "informe.", "informe ", "¿qué?.txt"):
+            with self.subTest(name=name), self.assertRaises(MediaError):
+                _validate_extract_name(name)
 
 
 class GptTests(unittest.TestCase):

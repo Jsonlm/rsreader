@@ -7,6 +7,7 @@ import os
 import posixpath
 import struct
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Iterator, List, Optional, Tuple
 
 from diskreader.io import MediaError, ReadOnlyMedia
@@ -214,26 +215,42 @@ class FatFS:
             yield data[i : i + chunk]
 
     def extract(self, path: str, dest: str) -> int:
-        e = self.lookup(path)
-        dest = os.fspath(dest)
-        if os.path.isdir(dest) and path not in ("/", ""):
-            dest = os.path.join(dest, posixpath.basename(path.rstrip("/")) or "root")
-        return self._extract_entry(path, e, dest)
+        entry = self.lookup(path)
+        target = Path(dest)
+        root = entry.name == "/"
+        if not root:
+            _validate_extract_name(entry.name)
+        if target.is_dir():
+            target = target.resolve(strict=True)
+            if not root:
+                target /= entry.name
+        return self._extract_entry(entry, target, set(), reuse_root=root)
 
-    def _extract_entry(self, src: str, e: FatEntry, dest: str) -> int:
-        n = 0
-        if e.is_dir or src in ("/", ""):
-            os.makedirs(dest, exist_ok=True)
-            n += 1
-            for child in self.listdir(src if src not in ("",) else "/"):
-                child_src = posixpath.join("/" if src in ("/", "") else src, child.name)
-                n += self._extract_entry(child_src, child, os.path.join(dest, child.name))
-            return n
-        os.makedirs(os.path.dirname(dest) or ".", exist_ok=True)
-        with open(dest, "wb") as out:
-            out.write(self.read_file(src))
-        n += 1
-        return n
+    def _extract_entry(
+        self, entry: FatEntry, dest: Path, ancestors: set[int], *, reuse_root: bool = False
+    ) -> int:
+        if not entry.is_dir:
+            data = self._read_chain(entry.cluster, entry.size)
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            with dest.open("xb") as out:
+                out.write(data)
+            return 1
+
+        if entry.cluster in ancestors:
+            raise MediaError("La carpeta FAT contiene un ciclo.")
+        data = self._root_bytes() if entry.name == "/" else self._read_chain(entry.cluster)
+        children = self._parse_dir(data)
+        for child in children:
+            _validate_extract_name(child.name)
+        dest.mkdir(parents=True, exist_ok=reuse_root)
+        ancestors.add(entry.cluster)
+        try:
+            return 1 + sum(
+                self._extract_entry(child, dest / child.name, ancestors)
+                for child in children
+            )
+        finally:
+            ancestors.remove(entry.cluster)
 
     def walk(self, top: str = "/") -> Iterator[Tuple[str, List[str], List[str]]]:
         entries = self.listdir(top)
@@ -242,6 +259,20 @@ class FatFS:
         yield top, dirs, files
         for d in dirs:
             yield from self.walk(posixpath.join(top, d))
+
+
+def _validate_extract_name(name: str) -> None:
+    stem = name.partition(".")[0].rstrip(" ").upper()
+    reserved = stem in {"CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$"}
+    numbered_device = stem[:-1] in {"COM", "LPT"} and stem[-1:] in set("123456789¹²³")
+    if (
+        not name
+        or name.endswith((".", " "))
+        or any(ord(char) < 32 or char in '<>:"/\\|?*' for char in name)
+        or reserved
+        or numbered_device
+    ):
+        raise MediaError(f"Nombre FAT no válido para extraer en Windows: {name!r}")
 
 
 def _decode_83(raw: bytes) -> str:
