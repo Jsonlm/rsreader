@@ -4,6 +4,24 @@
 
 A Windows app for exploring SD cards and `dd`/`img` disk images with Linux-style partitioning, including retro handheld consoles and Raspberry Pi. Reading is safe by default. ext4 writing is experimental and only available for disk images.
 
+## Start here: quick guide
+
+1. Connect the SD card. Run RS Reader as administrator to open a physical disk.
+2. Click **Refresh disks**, choose the USB drive by name or capacity, then click **Open disk**.
+3. Under **Partitions**, select **EEROMS (FAT32)** and open the system folder, such as `gba` or `psp`.
+4. Add games with **Add files…**, by dragging them in, or by pasting with `Ctrl+V`. Confirm the write; existing files are not overwritten.
+5. To extract files, select them and click **Extract selection**. To delete one file, right-click it and confirm.
+
+**For .img or .dd images:** click **Open image** and choose a partition. Make a backup before modifying it. ext4 writing is experimental, and the current installer does not include the native bridge.
+
+**When finished**, safely eject the SD card in Windows. On physical cards, the app only copies or deletes individual files in EEROMS; it does not write raw sectors or delete folders.
+
+## Contact and ideas
+
+[Report a bug or suggest an idea](https://github.com/Jsonlm/rsreader/issues/new). Do not attach passwords or disk images containing personal data.
+
+
+
 ## Support the project
 
 If RS Reader is useful to you, you can support its development with a voluntary contribution:

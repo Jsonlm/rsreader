@@ -4,6 +4,24 @@
 
 Explorador para Windows de tarjetas SD e imágenes `dd`/`img` con particionado estilo Linux (consolas portátiles, Raspberry Pi, distros, etc.). La lectura sigue siendo segura por defecto; la escritura ext4 está en fase experimental y solo se habilita para imágenes de disco.
 
+## Empieza aquí: guía rápida
+
+1. Conecta la SD. Para abrir un disco físico, ejecuta RS Reader como administrador.
+2. Pulsa **Actualizar discos**, elige la unidad USB por nombre o capacidad y pulsa **Abrir disco**.
+3. En **Particiones**, selecciona **EEROMS (FAT32)** y abre la carpeta del sistema, por ejemplo `gba` o `psp`.
+4. Agrega juegos con **Agregar archivos…**, arrastrándolos o pegándolos con `Ctrl+V`. Confirma la escritura; no se reemplazan archivos existentes.
+5. Para extraer, selecciona archivos y pulsa **Extraer selección**. Para borrar uno, haz clic derecho y confirma.
+
+**Imágenes .img o .dd:** pulsa **Abrir imagen** y elige la partición. Haz una copia antes de modificarla. La escritura ext4 es experimental y el instalador actual no incluye el puente nativo.
+
+**Al terminar**, expulsa la SD desde Windows. En tarjetas físicas la app solo copia o elimina archivos individuales de EEROMS; no escribe sectores ni borra carpetas.
+
+## Contacto e ideas
+
+[Reportar un problema o proponer una idea](https://github.com/Jsonlm/rsreader/issues/new). No adjuntes contraseñas ni imágenes de disco con datos personales.
+
+
+
 ## Apoya el proyecto
 
 Si RS Reader te resulta útil, puedes apoyar su desarrollo con una aportación voluntaria:
