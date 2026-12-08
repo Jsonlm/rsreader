@@ -16,7 +16,7 @@ Você também pode escanear este código QR para abrir a página de doações do
 
 ## Downloads para Windows
 
-[Baixar o instalador do Windows (.exe)](https://github.com/Jsonlm/rsreader/releases/latest/download/RS-Reader-Setup-Windows-x64.exe) · [Ver versões e ZIPs portáteis](https://github.com/Jsonlm/rsreader/releases)
+[Baixar o instalador do Windows (.exe)](https://github.com/Jsonlm/rsreader/releases) · [Ver versões e ZIPs portáteis](https://github.com/Jsonlm/rsreader/releases)
 
 Consulte [PROJECT_AUDIT.md](PROJECT_AUDIT.md) para ver a análise técnica e o roteiro de melhorias (atualmente em espanhol).
 

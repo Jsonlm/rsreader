@@ -16,7 +16,7 @@ You can also scan this QR code to open the PayPal donation page:
 
 ## Windows downloads
 
-[Download the Windows installer (.exe)](https://github.com/Jsonlm/rsreader/releases/latest/download/RS-Reader-Setup-Windows-x64.exe) · [View releases and portable ZIPs](https://github.com/Jsonlm/rsreader/releases)
+[Download the Windows installer (.exe)](https://github.com/Jsonlm/rsreader/releases) · [View releases and portable ZIPs](https://github.com/Jsonlm/rsreader/releases)
 
 See [PROJECT_AUDIT.md](PROJECT_AUDIT.md) for the technical review and improvement roadmap (currently in Spanish).
 
