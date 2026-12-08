@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="230" height="46" viewBox="0 0 230 46" role="img" aria-labelledby="title">
+  <title id="title">Apoie com PayPal</title>
+  <rect x="1" y="1" width="228" height="44" rx="9" fill="#0070BA"/>
+  <path d="M24 33s-11-6.7-11-14.2c0-5.6 6.9-7.8 11-2.8 4.1-5 11-2.8 11 2.8C35 26.3 24 33 24 33z" fill="#fff"/>
+  <text x="48" y="28" fill="#fff" font-family="Arial, Helvetica, sans-serif" font-size="15" font-weight="700">Apoie com PayPal</text>
+</svg>

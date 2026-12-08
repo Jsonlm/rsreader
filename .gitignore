@@ -1,0 +1,10 @@
+__pycache__/
+*.py[cod]
+native/build/
+native/build-*/
+native/bin/
+windows-installer/.venv/
+windows-installer/build/
+windows-installer/dist*/
+windows-installer/*.log
+release/
