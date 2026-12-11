@@ -88,3 +88,4 @@ La migración debería conservar temporalmente el puente `lwext4` compilado dent
 4. **Interfaz Windows:** crear un prototipo WPF autocontenido con la ventana actual, temas y navegación; comparar tamaño y respuesta con la app actual.
 5. **Portado del motor:** mover detección, MBR/GPT y FAT a código propio; conservar lwext4 para ext4 hasta tener una alternativa suficientemente probada.
 6. **Distribución pública:** versionado Git, paquetes por arquitectura, firma de código y publicación junto con fuentes y avisos de licencia.
+7. **Primera conexión de una SD:** guiar al usuario desde la detección de la tarjeta hasta la primera copia a `EEROMS`. Explicar cuándo se requieren permisos de administrador y cómo asignar una letra si Windows no lo ha hecho. Validar el flujo con una tarjeta física y una persona que use RS Reader por primera vez, desde la conexión hasta comprobar que el archivo copiado aparece en la carpeta elegida.

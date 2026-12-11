@@ -54,6 +54,7 @@ THEME_PALETTES = {
     "Claro": {
         "app": "#edf2f8", "surface": "#ffffff", "card": "#ffffff", "card_alt": "#f3f6fa",
         "input": "#edf2f8", "text": "#172436", "muted": "#65758a", "border": "#d6e0eb",
+        "button": "#cfe6fc", "button_hover": "#b6d8f7", "button_border": "#648bb4",
         "accent": "#176fc1", "accent_hover": "#105a9e", "success": "#218447", "success_hover": "#176c38",
         "tree": "#ffffff", "tree_text": "#172436", "tree_head": "#e8eef5", "tree_head_text": "#43536a",
         "selected": "#d5e8fb", "selected_text": "#123b65", "badge": "#fff2d3", "badge_text": "#855a0a",
@@ -272,7 +273,12 @@ class App(ctk.CTk, TkinterDnD.DnDWrapper):
             elif role == "success":
                 widget.configure(fg_color=p["success"], hover_color=p["success_hover"], text_color="#ffffff", border_color=p["success"])
             else:
-                widget.configure(fg_color="transparent", hover_color=p["card_alt"], text_color=p["text"], border_color=p["border"])
+                widget.configure(
+                    fg_color=p.get("button", "transparent"),
+                    hover_color=p.get("button_hover", p["card_alt"]),
+                    text_color=p["text"],
+                    border_color=p.get("button_border", p["border"]),
+                )
         for widget, role in self._theme_textboxes:
             widget.configure(
                 fg_color=p[role], text_color=p["text"], border_color=p["border"],
