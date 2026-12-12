@@ -37,6 +37,14 @@ Você também pode escanear este código QR para abrir a página de doações do
 
 [Baixar o instalador do Windows (.exe)](https://github.com/Jsonlm/rsreader/releases) · [Ver versões e ZIPs portáteis](https://github.com/Jsonlm/rsreader/releases)
 
+## Análise externa do instalador do Windows (v0.1.2)
+
+Em 12 de agosto de 2026, um serviço externo de análise de pacotes verificou `RS-Reader-Setup-0.1.2-Windows-x64.exe`. O relatório classificou o pacote como limpo na verificação de malware e informou que a assinatura de código era válida. A instalação silenciosa, a identificação em «Adicionar ou remover programas» e a verificação de software incluído ficaram sem confirmação porque o serviço não conseguiu identificar o aplicativo ou o editor.
+
+Este resultado se aplica somente ao instalador 0.1.2. **Não é uma certificação nem aprovação da Microsoft Store e não abrange versões posteriores.**
+
+![Captura do relatório de análise externa do instalador RS Reader 0.1.2](assets/verification/windows-package-validation-0.1.2.jpg)
+
 Consulte [PROJECT_AUDIT.md](PROJECT_AUDIT.md) para ver a análise técnica e o roteiro de melhorias (atualmente em espanhol).
 
 O aplicativo detecta partições e permite navegar e extrair arquivos. Também pode copiar arquivos para a partição física FAT32 `EEROMS` por meio do volume montado pelo Windows, sempre com confirmação explícita. Ele não grava setores brutos em discos físicos.

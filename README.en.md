@@ -36,6 +36,14 @@ You can also scan this QR code to open the PayPal donation page:
 
 [Download the Windows installer (.exe)](https://github.com/Jsonlm/rsreader/releases) · [View releases and portable ZIPs](https://github.com/Jsonlm/rsreader/releases)
 
+## External Windows installer review (v0.1.2)
+
+On August 12, 2026, an external package analysis service checked `RS-Reader-Setup-0.1.2-Windows-x64.exe`. The report marked the package clean in its malware check and reported a valid code signature. Silent installation, identification in Add or Remove Programs, and the bundled-software check remained unverified because the service could not identify the app or its publisher.
+
+This result applies only to installer 0.1.2. **It is not a Microsoft Store certification or approval, and it does not cover later versions.**
+
+![Screenshot of the external review report for RS Reader installer 0.1.2](assets/verification/windows-package-validation-0.1.2.jpg)
+
 See [PROJECT_AUDIT.md](PROJECT_AUDIT.md) for the technical review and improvement roadmap (currently in Spanish).
 
 The app detects partitions and lets you browse and extract files. It can also copy files to the physical FAT32 `EEROMS` partition through its Windows-mounted volume, with explicit confirmation. It does not write raw sectors to physical disks.
